@@ -18,6 +18,22 @@ export const TEXTS = {
   "Откажи",
   "Отказ"
  ],
+ "Aufnahme nicht möglich": [
+  "Recording not possible",
+  "No se puede grabar",
+  "Regjistrimi nuk është i mundur",
+  "Registrazione non possibile",
+  "Снимањето не е можно",
+  "Записът не е възможен"
+ ],
+ "Aufnahme verwerfen": [
+  "Discard recording",
+  "Descartar grabación",
+  "Hidh regjistrimin",
+  "Annulla registrazione",
+  "Откажи снимање",
+  "Отмяна на записа"
+ ],
  "Bild konnte nicht geladen werden": [
   "Could not load the picture",
   "No se pudo cargar la imagen",
@@ -25,6 +41,14 @@ export const TEXTS = {
   "Impossibile caricare l'immagine",
   "Сликата не можеше да се вчита",
   "Изображението не можа да се зареди"
+ ],
+ "Bitte Mikrofon in den App-Einstellungen erlauben": [
+  "Please allow the microphone in the app settings",
+  "Permite el micrófono en los ajustes de la app",
+  "Lejo mikrofonin te cilësimet e aplikacionit",
+  "Consenti il microfono nelle impostazioni dell'app",
+  "Дозволи микрофон во поставките на апликацијата",
+  "Разрешете микрофона в настройките на приложението"
  ],
  "Blockiert": [
   "Blocked",
@@ -66,6 +90,14 @@ export const TEXTS = {
   "Твојот ID",
   "Вашият ID"
  ],
+ "Drehen": [
+  "Rotate",
+  "Girar",
+  "Rrotullo",
+  "Ruota",
+  "Ротирај",
+  "Завъртане"
+ ],
  "Du hast diesen Kontakt blockiert.": [
   "You blocked this contact.",
   "Has bloqueado este contacto.",
@@ -106,6 +138,14 @@ export const TEXTS = {
   "Одблокирај",
   "Отблокиране"
  ],
+ "Entfernen": [
+  "Remove",
+  "Quitar",
+  "Hiq",
+  "Rimuovi",
+  "Отстрани",
+  "Премахване"
+ ],
  "Erstellen": [
   "Create",
   "Crear",
@@ -121,6 +161,14 @@ export const TEXTS = {
   "Colore",
   "Боја",
   "Цвят"
+ ],
+ "Fertig": [
+  "Done",
+  "Listo",
+  "U krye",
+  "Fine",
+  "Готово",
+  "Готово"
  ],
  "Foto senden": [
   "Send photo",
@@ -314,6 +362,22 @@ export const TEXTS = {
   "Сè уште нема пораки",
   "Все още няма съобщения"
  ],
+ "Profilbild anpassen": [
+  "Adjust profile picture",
+  "Ajustar foto de perfil",
+  "Përshtat foton e profilit",
+  "Regola immagine del profilo",
+  "Прилагоди профилна слика",
+  "Нагласяне на профилната снимка"
+ ],
+ "Profilbild ändern": [
+  "Change profile picture",
+  "Cambiar foto de perfil",
+  "Ndrysho foton e profilit",
+  "Cambia immagine del profilo",
+  "Смени профилна слика",
+  "Смяна на профилната снимка"
+ ],
  "Senden": [
   "Send",
   "Enviar",
@@ -345,6 +409,22 @@ export const TEXTS = {
   "Lingua",
   "Јазик",
   "Език"
+ ],
+ "Sprachnachricht aufnehmen": [
+  "Record voice message",
+  "Grabar mensaje de voz",
+  "Regjistro mesazh zanor",
+  "Registra messaggio vocale",
+  "Сними гласовна порака",
+  "Запис на гласово съобщение"
+ ],
+ "Sprachnachricht senden": [
+  "Send voice message",
+  "Enviar mensaje de voz",
+  "Dërgo mesazh zanor",
+  "Invia messaggio vocale",
+  "Испрати гласовна порака",
+  "Изпращане на гласово съобщение"
  ],
  "Teilen": [
   "Share",
@@ -402,13 +482,21 @@ export const TEXTS = {
   "поврзано",
   "свързано"
  ],
- "🎤 Sprachnachricht": [
-  "🎤 Voice message",
-  "🎤 Mensaje de voz",
-  "🎤 Mesazh zanor",
-  "🎤 Messaggio vocale",
-  "🎤 Гласовна порака",
-  "🎤 Гласово съобщение"
+ "● Aufnahme %s / %s": [
+  "● Recording %s / %s",
+  "● Grabando %s / %s",
+  "● Po regjistrohet %s / %s",
+  "● Registrazione %s / %s",
+  "● Снимање %s / %s",
+  "● Записване %s / %s"
+ ],
+ "🎤 Sprachnachricht (%s)": [
+  "🎤 Voice message (%s)",
+  "🎤 Mensaje de voz (%s)",
+  "🎤 Mesazh zanor (%s)",
+  "🎤 Messaggio vocale (%s)",
+  "🎤 Гласовна порака (%s)",
+  "🎤 Гласово съобщение (%s)"
  ],
  "🎬 Video": [
   "🎬 Video",

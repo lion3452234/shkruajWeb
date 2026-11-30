@@ -1,5 +1,6 @@
 import { b64, unb64, newProfile, parseCode, channelId, seal, open } from './crypto.js';
 import { LANGUAGES, TEXTS } from './i18n.js';
+import { MAX_VOICE_SECONDS, MAX_VOICE_BYTES, duration, startRecording, cropPicture } from './media.js';
 
 const SERVER = 'https://ntfy.sh';
 const SENDING = 0, SENT = 1, FAILED = 2, DELIVERED = 2, SEEN = 3;
@@ -67,7 +68,7 @@ function preview(m) {
   if (m.deleted) return tr('🚫 Nachricht gelöscht');
   if (m.kind === 'image') return tr('📷 Foto');
   if (m.kind === 'video') return tr('🎬 Video');
-  if (m.kind === 'audio') return tr('🎤 Sprachnachricht');
+  if (m.kind === 'audio') return tr('🎤 Sprachnachricht (%s)', duration(m.seconds || 0));
   if (m.kind === 'call') return tr('📞 Anruf (in der Web-App noch nicht möglich)');
   return m.text;
 }
@@ -87,12 +88,14 @@ async function transmit(chat, secret) {
 async function deliver(chat, m) {
   m.status = SENDING;
   render();
-  const secret = { mid: m.id, name: state.me.name, text: m.kind === 'image' ? tr('📷 Foto') : m.text, av: '' };
-  if (m.kind === 'image') {
+  const secret = { mid: m.id, name: state.me.name, text: m.kind === 'text' ? m.text : preview(m), av: state.me.av || '' };
+  const field = { image: 'img', audio: 'audio' }[m.kind];
+  if (field) {
     const blob = await getMedia(m.media);
-    if (blob) secret.img = b64(await blob.arrayBuffer());
+    if (blob) secret[field] = b64(await blob.arrayBuffer());
+    if (m.kind === 'audio') secret.sec = m.seconds;
   }
-  const ok = (m.kind !== 'image' || secret.img) && await transmit(chat, secret);
+  const ok = (!field || secret[field]) && await transmit(chat, secret);
   m.status = ok ? SENT : FAILED;
   save();
   render();
@@ -143,6 +146,80 @@ async function sendPhoto(chat, file) {
   deliver(chat, m);
 }
 
+// ---------- Sprachnachrichten ----------
+let recording = null;
+let starting = false;
+async function record(chat) {
+  if (starting || recording || !canWrite(chat)) return;
+  starting = true;
+  document.querySelectorAll('audio').forEach(a => a.pause());
+  try {
+    const voice = await startRecording();
+    // Chat inzwischen verlassen: nichts aufnehmen
+    if (!looking(chat.id) || !canWrite(chat)) return voice.cancel();
+    const label = h('span', { class: 'grow', role: 'timer' });
+    const bar = h('div', { class: 'recorder' },
+      iconButton('close', tr('Aufnahme verwerfen'), () => stopRecording(false)), label,
+      iconButton('send', tr('Sprachnachricht senden'), () => stopRecording(true), 'send'));
+    const tick = () => {
+      label.textContent = tr('● Aufnahme %s / %s', duration(voice.elapsed()), duration(MAX_VOICE_SECONDS));
+      if (voice.elapsed() >= MAX_VOICE_SECONDS) stopRecording(true);
+    };
+    recording = { chat, voice, bar, timer: setInterval(tick, 200) };
+    tick();
+    render();
+  } catch (error) {
+    toast(error.name === 'NotAllowedError' ? tr('Bitte Mikrofon in den App-Einstellungen erlauben') : tr('Aufnahme nicht möglich'));
+  } finally { starting = false; }
+}
+
+async function stopRecording(send) {
+  const current = recording;
+  if (!current) return;
+  recording = null;
+  clearInterval(current.timer);
+  if (!send) { current.voice.cancel(); render(); return; }
+  const result = await current.voice.finish();
+  render();
+  const { chat } = current;
+  if (!result || !canWrite(chat)) return;
+  if (result.blob.size > MAX_VOICE_BYTES) return toast(tr('Aufnahme nicht möglich'));
+  const m = { id: uuid(), mine: true, kind: 'audio', media: uuid(), seconds: result.seconds, text: '', time: Date.now(), status: SENDING, receipt: 0 };
+  await putMedia(m.media, result.blob);
+  append(chat, m);
+  save();
+  deliver(chat, m);
+}
+
+// ---------- Eigenes Profilbild ----------
+// Das Bild bekommen nur Kontakte und Personen, denen man selbst geschrieben hat
+const sharesAvatar = c => canWrite(c) && (c.saved || c.messages.some(m => m.mine));
+const avatarSent = new Map();
+async function sendAvatar(chat) {
+  const version = state.me.av || '';
+  const secret = { type: 'avatar', av: version };
+  if (version) secret.pic = b64(unb64(state.me.avatar.split(',')[1].replace(/=+$/, '')));
+  avatarSent.set(chat.id, { version, time: Date.now() });
+  if (!await transmit(chat, secret)) avatarSent.delete(chat.id);
+}
+async function setMyAvatar(blob) {
+  if (blob) {
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+    state.me.av = [...hash.subarray(0, 8)].map(b => b.toString(16).padStart(2, '0')).join('');
+    state.me.avatar = 'data:image/jpeg;base64,' + b64std(bytes);
+  } else state.me.av = state.me.avatar = '';
+  await save();
+  render();
+  for (const chat of state.chats.filter(sharesAvatar)) await sendAvatar(chat);
+}
+async function chooseAvatar(file) {
+  try {
+    const blob = await cropPicture(file, { title: tr('Profilbild anpassen'), cancel: tr('Abbrechen'), rotate: tr('Drehen'), done: tr('Fertig') });
+    if (blob) await setMyAvatar(blob);
+  } catch { toast(tr('Bild konnte nicht geladen werden')); }
+}
+
 async function deleteForAll(chat, m) {
   if (!await transmit(chat, { type: 'delete', target: m.id })) return toast(tr('Löschen fehlgeschlagen, bitte erneut versuchen'));
   markDeleted(m);
@@ -186,7 +263,9 @@ function scheduleReceipts() {
       if (!waiting.length) continue;
       const before = waiting.map(m => m.receipt);
       waiting.forEach(m => m.receipt = level);
-      const ok = await transmit(chat, { type: 'receipt', mids: waiting.map(m => m.id.slice(3)), level });
+      const secret = { type: 'receipt', mids: waiting.map(m => m.id.slice(3)), level };
+      if (sharesAvatar(chat)) secret.av = state.me.av || '';
+      const ok = await transmit(chat, secret);
       if (!ok) waiting.forEach((m, i) => m.receipt = before[i]);
       save();
     }
@@ -224,7 +303,9 @@ async function handle(body, time) {
       if (Date.now() - time < 60_000) transmit(chat, { type: 'hangup', cid: data.cid });
     }
   } else if (type === 'avatarRequest') {
-    if (chat && (chat.saved || chat.messages.some(m => m.mine))) transmit(chat, { type: 'avatar', av: '' });
+    const last = chat && avatarSent.get(chat.id);
+    const recently = last && last.version === (state.me.av || '') && Date.now() - last.time < 60_000;
+    if (chat && sharesAvatar(chat) && !recently) sendAvatar(chat);
   } else if (type === 'avatar') {
     if (!chat) return;
     if (data.av === '') chat.avatar = '';
@@ -252,7 +333,8 @@ async function handle(body, time) {
   // Profilbild des Kontakts nachladen, wenn es sich geändert hat
   if (chat && typeof data.av === 'string' && type !== 'avatar') {
     if (data.av === '') chat.avatar = '';
-    else if (data.av !== chat.avatarVersion && Date.now() - (chat.avatarAsked || 0) > 600_000) {
+    else if ((data.av !== chat.avatarVersion || !chat.avatar) && (chat.avatarWanted !== data.av || Date.now() - (chat.avatarAsked || 0) > 600_000)) {
+      chat.avatarWanted = data.av;
       chat.avatarAsked = Date.now();
       transmit(chat, { type: 'avatarRequest' });
     }
@@ -347,7 +429,8 @@ function h(tag, props = {}, ...children) {
 }
 const ICONS = {
   back: 'M15 5l-7 7 7 7', send: 'M4 12l16-8-6 16-3-6z', photo: 'M4 7h3l2-2h6l2 2h3v12H4z M12 10a3.5 3.5 0 100 7 3.5 3.5 0 000-7z',
-  chat: 'M4 4h16v12H8l-4 4z', settings: 'M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4', person: 'M12 4a4 4 0 100 8 4 4 0 000-8z M4 20c1-4 4-6 8-6s7 2 8 6', more: 'M5 12h.01M12 12h.01M19 12h.01'
+  chat: 'M4 4h16v12H8l-4 4z', close: 'M6 6l12 12M18 6L6 18',
+  mic: 'M12 3a3 3 0 00-3 3v5a3 3 0 006 0V6a3 3 0 00-3-3z M5 11a7 7 0 0014 0M12 18v3', settings: 'M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4', person: 'M12 4a4 4 0 100 8 4 4 0 000-8z M4 20c1-4 4-6 8-6s7 2 8 6', more: 'M5 12h.01M12 12h.01M19 12h.01'
 };
 function icon(name) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -385,6 +468,7 @@ function sheet(heading, actions, content) {
   dialog.showModal();
 }
 function go(name, chat = null) {
+  stopRecording(false);
   view = { name, chat };
   screen = null;
   bubbles.clear();
@@ -475,6 +559,7 @@ function mediaNode(m) {
   const node = m.kind === 'image' ? h('img', { class: 'media', alt: tr('📷 Foto') })
     : h(m.kind, { class: m.kind === 'video' ? 'media' : 'voice', controls: true, playsinline: true, preload: 'metadata' });
   mediaUrl(m.media).then(url => { if (url) node.src = url; });
+  if (m.kind === 'audio') return h('div', { class: 'audio' }, node, h('small', {}, preview(m)));
   if (m.kind === 'image') node.addEventListener('click', () => {
     if (m.status === FAILED) return;
     const full = h('div', { class: 'full', onclick: () => full.remove() }, h('img', { src: node.src, alt: '' }));
@@ -520,10 +605,13 @@ function chatView(chat) {
   if (screen?.key !== chat.id + state.lang) {
     const messages = h('main', { class: 'messages' });
     const input = h('textarea', { rows: 1, maxlength: 800, placeholder: tr('Nachricht') });
-    input.addEventListener('input', () => { input.style.height = 'auto'; input.style.height = input.scrollHeight + 2 + 'px'; });
+    const mic = iconButton('mic', tr('Sprachnachricht aufnehmen'), () => record(chat), 'send');
+    const sendButton = h('button', { class: 'icon send', 'aria-label': tr('Senden'), hidden: true, onpointerdown: e => e.preventDefault() }, icon('send'));
+    const toggle = () => { const empty = !input.value.trim(); mic.hidden = !empty; sendButton.hidden = empty; };
+    input.addEventListener('input', () => { input.style.height = 'auto'; input.style.height = input.scrollHeight + 2 + 'px'; toggle(); });
     const file = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: e => { const f = e.target.files[0]; e.target.value = ''; if (f) sendPhoto(chat, f); } });
-    const composer = h('form', { class: 'composer', onsubmit: e => { e.preventDefault(); sendText(chat, input.value); input.value = ''; input.style.height = ''; input.focus(); } },
-      iconButton('photo', tr('Foto senden'), () => file.click()), input, h('button', { class: 'icon send', 'aria-label': tr('Senden'), onpointerdown: e => e.preventDefault() }, icon('send')), file);
+    const composer = h('form', { class: 'composer', onsubmit: e => { e.preventDefault(); if (!input.value.trim()) return; sendText(chat, input.value); input.value = ''; input.style.height = ''; toggle(); input.focus(); } },
+      iconButton('photo', tr('Foto senden'), () => file.click()), input, mic, sendButton, file);
     const footer = h('footer', {});
     const head = h('header', {});
     screen = { key: chat.id + state.lang, nodes: [head, messages, footer], head, messages, footer, composer };
@@ -542,10 +630,11 @@ function chatView(chat) {
   // Nur Abweichungen ändern
   nodes.forEach((node, i) => { if (messages.children[i] !== node) messages.insertBefore(node, messages.children[i] || null); });
   while (messages.children.length > nodes.length) messages.lastChild.remove();
-  const wanted = canWrite(chat) ? composer : h('div', { class: 'blocked' },
+  if (recording?.chat === chat && !canWrite(chat)) stopRecording(false);
+  const wanted = canWrite(chat) ? (recording?.chat === chat ? recording.bar : composer) : h('div', { class: 'blocked' },
     h('p', {}, chat.blocked ? tr('Du hast diesen Kontakt blockiert.') : tr('Du wurdest blockiert und kannst nicht schreiben.')),
     chat.blocked ? h('button', { type: 'button', class: 'primary', onclick: () => setBlocked(chat, false) }, tr('Entblockieren')) : null);
-  if (wanted !== composer || footer.firstChild !== composer) footer.replaceChildren(wanted);
+  if (footer.firstChild !== wanted) footer.replaceChildren(wanted);
   const count = chat.messages.length;
   const grew = count !== screen.count;
   screen.count = count;
@@ -557,9 +646,19 @@ function settings() {
   const select = (label, value, options, change) => h('label', { class: 'setting' }, h('span', {}, label),
     h('select', { onchange: e => { change(e.target.value); save(); render(true); } },
       ...options.map(([v, text]) => h('option', { value: v, selected: v === value }, text))));
+  // Einmalig und außerhalb der Ansicht, damit die Auswahl ein Neuzeichnen übersteht
+  let picker = document.getElementById('picker');
+  if (!picker) {
+    picker = h('input', { id: 'picker', type: 'file', accept: 'image/*', hidden: true, onchange: e => { const f = e.target.files[0]; e.target.value = ''; if (f) chooseAvatar(f); } });
+    document.body.append(picker);
+  }
   return [header(tr('Einstellungen')), h('main', {},
     h('section', { class: 'card center' },
-      avatar({ name: state.me.name, id: '' }),
+      h('button', { type: 'button', class: 'own', 'aria-label': tr('Profilbild ändern'), onclick: () => picker.click() },
+        avatar({ name: state.me.name, id: '', avatar: state.me.avatar })),
+      h('div', {},
+        h('button', { type: 'button', class: 'link', onclick: () => picker.click() }, tr('Profilbild ändern')),
+        state.me.avatar ? h('button', { type: 'button', class: 'link', onclick: () => setMyAvatar(null) }, tr('Entfernen')) : null),
       h('h2', {}, state.me.name),
       h('small', { class: online ? 'status on' : 'status' }, online ? tr('verbunden') : tr('verbinde…')),
       h('div', { class: 'code' }, h('strong', {}, tr('Deine ID')), h('span', {}, state.me.code)),
@@ -603,7 +702,8 @@ async function start() {
   if (state.me) { listen(); scheduleReceipts(); }
   document.addEventListener('visibilitychange', () => {
     // iOS trennt Verbindungen im Hintergrund, deshalb neu verbinden
-    if (state.me && document.visibilityState === 'visible') { listen(); scheduleReceipts(); }
+    if (document.visibilityState === 'hidden') stopRecording(false);
+    else if (state.me) { listen(); scheduleReceipts(); }
   });
   addEventListener('online', () => state.me && listen());
   // iPhone: Höhe an die Tastatur anpassen, damit die Kopfzeile sichtbar bleibt
