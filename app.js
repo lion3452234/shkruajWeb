@@ -12,6 +12,15 @@ let view = { name: 'chats', chat: null };
 let online = false;
 const mediaUrls = new Map();
 const root = document.getElementById('app');
+let activeCall = null;
+let incomingCall = null;
+const callHistory = () => state.callHistory ||= [];
+const recordCall = (chat, direction, status) => {
+  callHistory().unshift({ id: uuid(), chatId: chat.id, name: title(chat), avatar: chat.avatar || '',
+    time: Date.now(), direction, status });
+  state.callHistory = callHistory().slice(0, 100);
+  save();
+};
 
 // ---------- Texte ----------
 function tr(german, ...args) {
@@ -69,7 +78,7 @@ function preview(m) {
   if (m.kind === 'image') return tr('📷 Foto');
   if (m.kind === 'video') return tr('🎬 Video');
   if (m.kind === 'audio') return tr('🎤 Sprachnachricht (%s)', duration(m.seconds || 0));
-  if (m.kind === 'call') return tr('📞 Anruf (in der Web-App noch nicht möglich)');
+  if (m.kind === 'call') return tr('📞 Anruf');
   return m.text;
 }
 
@@ -295,13 +304,16 @@ async function handle(body, time) {
   } else if (type === 'delete') {
     const m = chat?.messages.find(x => x.id === 'in:' + data.target);
     if (m) markDeleted(m);
-  } else if (type === 'call') {
-    // Anrufe kann die Web-App noch nicht: dem Anrufer sofort Bescheid geben
-    const key = 'call:' + String(data.cid).slice(0, 64);
-    if (chat && (chat.saved || chat.messages.some(m => m.mine)) && !chat.messages.some(m => m.id === key)) {
-      append(chat, { id: key, mine: false, kind: 'call', text: '', time, status: SENT, receipt: SEEN });
-      if (Date.now() - time < 60_000) transmit(chat, { type: 'hangup', cid: data.cid });
+  } else if (type === 'callInvite' || type === 'call') {
+    if (chat && canWrite(chat) && !activeCall && !incomingCall) showIncomingCall(chat, data.cid);
+  } else if (type === 'rtc') {
+    if (chat && activeCall?.chat.id === chat.id && data.cid === activeCall.id) await handleRtc(chat, data);
+    else if (chat && incomingCall?.chat.id === chat.id && data.cid === incomingCall.id) {
+      if (data.action === 'offer') incomingCall.pendingOffer = data;
+      else if (data.action === 'ice') (incomingCall.pendingCandidates ||= []).push(data.candidate);
     }
+  } else if (type === 'callEnd' || type === 'hangup') {
+    if (chat && activeCall?.chat.id === chat.id && (!data.cid || data.cid === activeCall.id)) finishCall('beendet', false);
   } else if (type === 'avatarRequest') {
     const last = chat && avatarSent.get(chat.id);
     const recently = last && last.version === (state.me.av || '') && Date.now() - last.time < 60_000;
@@ -416,6 +428,135 @@ async function listen() {
   }
 }
 
+
+// ---------- Audioanrufe (WebRTC über den verschlüsselten Chatkanal) ----------
+const rtcConfig = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
+function callOverlay(chat, connecting = false) {
+  document.getElementById('active-call-ui')?.remove();
+  const layer = h('section', { id: 'active-call-ui', class: 'call-screen' });
+  if (chat.avatar) layer.style.backgroundImage = `linear-gradient(#0008,#0009),url("${chat.avatar}")`;
+  const name = h('h2', {}, title(chat));
+  const status = h('p', { class: 'call-status' }, connecting ? tr('verbinde…') : tr('verbunden'));
+  const controls = h('div', { class: 'call-controls' });
+  const speaker = h('button', { type: 'button', class: 'call-control speaker', 'aria-label': tr('Lautsprecher umschalten'), onclick: async () => {
+    if (!activeCall) return;
+    activeCall.speaker = !activeCall.speaker;
+    speaker.classList.toggle('selected', activeCall.speaker);
+    speaker.setAttribute('aria-label', activeCall.speaker ? tr('Zum Hörer wechseln') : tr('Zum Lautsprecher wechseln'));
+    const audio = document.getElementById('remote-call-audio');
+    if (audio?.setSinkId) {
+      try {
+        const outputs = (await navigator.mediaDevices.enumerateDevices()).filter(device => device.kind === 'audiooutput');
+        const keywords = activeCall.speaker ? /speaker|lautsprecher|built-in|default/i : /earpiece|hörer|receiver/i;
+        const target = outputs.find(device => keywords.test(device.label) && device.deviceId !== audio.sinkId);
+        if (target) await audio.setSinkId(target.deviceId);
+        else toast(tr('Die Audioausgabe wird von deinem Gerät gesteuert'));
+      } catch { toast(tr('Die Audioausgabe wird von deinem Gerät gesteuert')); }
+    } else toast(tr('Die Audioausgabe wird von deinem Gerät gesteuert'));
+  } }, icon('speaker'));
+  const hang = h('button', { type: 'button', class: 'call-control hangup', 'aria-label': tr('Auflegen'), onclick: () => finishCall('beendet', true) }, icon('phoneOff'));
+  controls.append(speaker, hang);
+  layer.append(name, status, controls);
+  root.append(layer);
+  return { layer, status };
+}
+function showIncomingCall(chat, cid) {
+  incomingCall = { chat, id: String(cid || uuid()) };
+  const dialog = h('dialog', { class: 'sheet incoming-call' },
+    h('h2', {}, tr('Eingehender Anruf')),
+    h('div', { class: 'center' }, avatar(chat), h('strong', {}, title(chat))),
+    h('div', { class: 'buttons' },
+      h('button', { type: 'button', class: 'tonal', onclick: () => { dialog.close(); dialog.remove(); transmit(chat, { type: 'callEnd', cid: incomingCall?.id }); incomingCall = null; recordCall(chat, 'in', 'abgelehnt'); } }, tr('Ablehnen')),
+      h('button', { type: 'button', class: 'primary', onclick: async () => { dialog.close(); dialog.remove(); const call = incomingCall; await acceptCall(call.chat, call.id, call); incomingCall = null; } }, tr('Annehmen'))));
+  document.body.append(dialog); dialog.showModal();
+}
+async function startCall(chat) {
+  if (!canWrite(chat) || activeCall) return;
+  if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) return toast(tr('Anrufe werden von diesem Browser nicht unterstützt'));
+  const call = activeCall = { id: uuid(), chat, pc: new RTCPeerConnection(rtcConfig), stream: null, candidates: [], started: Date.now(), direction: 'out' };
+  try {
+    call.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    call.stream.getTracks().forEach(track => call.pc.addTrack(track, call.stream));
+    call.pc.onicecandidate = e => { if (e.candidate) transmit(chat, { type: 'rtc', action: 'ice', cid: call.id, candidate: e.candidate.toJSON() }); };
+    call.pc.ontrack = e => attachRemoteAudio(e.streams[0]);
+    call.pc.onconnectionstatechange = () => {
+      if (activeCall === call && ['failed', 'disconnected'].includes(call.pc.connectionState)) finishCall('unterbrochen', true);
+      if (activeCall === call && call.pc.connectionState === 'connected') {
+        const ui = document.querySelector('#active-call-ui .call-status'); if (ui) ui.textContent = tr('verbunden');
+      }
+    };
+    call.ui = callOverlay(chat, true);
+    recordCall(chat, 'out', 'ausgehend');
+    await transmit(chat, { type: 'callInvite', cid: call.id });
+    const offer = await call.pc.createOffer();
+    await call.pc.setLocalDescription(offer);
+    await transmit(chat, { type: 'rtc', action: 'offer', cid: call.id, sdp: call.pc.localDescription });
+  } catch (error) {
+    finishCall('fehlgeschlagen', false);
+    toast(tr('Anruf konnte nicht gestartet werden'));
+  }
+}
+async function acceptCall(chat, id, invitation) {
+  if (activeCall || !navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) return;
+  const call = activeCall = { id, chat, pc: new RTCPeerConnection(rtcConfig), stream: null, candidates: [], started: Date.now(), direction: 'in' };
+  try {
+    call.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    call.stream.getTracks().forEach(track => call.pc.addTrack(track, call.stream));
+    call.pc.onicecandidate = e => { if (e.candidate) transmit(chat, { type: 'rtc', action: 'ice', cid: id, candidate: e.candidate.toJSON() }); };
+    call.pc.ontrack = e => attachRemoteAudio(e.streams[0]);
+    call.pc.onconnectionstatechange = () => {
+      if (activeCall === call && ['failed', 'disconnected'].includes(call.pc.connectionState)) finishCall('unterbrochen', true);
+      if (activeCall === call && call.pc.connectionState === 'connected') {
+        const ui = document.querySelector('#active-call-ui .call-status'); if (ui) ui.textContent = tr('verbunden');
+      }
+    };
+    call.ui = callOverlay(chat, true);
+    recordCall(chat, 'in', 'angenommen');
+    const offerData = invitation?.pendingOffer;
+    if (offerData) await handleRtc(chat, offerData);
+    for (const candidate of (invitation?.pendingCandidates || [])) await call.pc.addIceCandidate(candidate);
+  } catch { finishCall('fehlgeschlagen', false); toast(tr('Mikrofon nicht verfügbar')); }
+}
+function attachRemoteAudio(stream) {
+  let audio = document.getElementById('remote-call-audio');
+  if (!audio) { audio = h('audio', { id: 'remote-call-audio', autoplay: true, playsinline: true }); document.body.append(audio); }
+  audio.srcObject = stream;
+  audio.play().catch(() => {});
+}
+async function handleRtc(chat, data) {
+  const call = activeCall;
+  if (!call || call.chat.id !== chat.id || data.cid !== call.id) return;
+  try {
+    if (data.action === 'offer') {
+      await call.pc.setRemoteDescription(data.sdp);
+      const answer = await call.pc.createAnswer();
+      await call.pc.setLocalDescription(answer);
+      await transmit(chat, { type: 'rtc', action: 'answer', cid: call.id, sdp: call.pc.localDescription });
+      for (const candidate of call.candidates.splice(0)) await call.pc.addIceCandidate(candidate);
+    } else if (data.action === 'answer') {
+      await call.pc.setRemoteDescription(data.sdp);
+      for (const candidate of call.candidates.splice(0)) await call.pc.addIceCandidate(candidate);
+    } else if (data.action === 'ice' && data.candidate) {
+      if (call.pc.remoteDescription) await call.pc.addIceCandidate(data.candidate);
+      else call.candidates.push(data.candidate);
+    }
+  } catch { finishCall('Verbindungsfehler', true); }
+}
+function finishCall(status, notify) {
+  const call = activeCall;
+  if (!call) return;
+  activeCall = null;
+  if (notify) transmit(call.chat, { type: 'callEnd', cid: call.id });
+  call.stream?.getTracks().forEach(track => track.stop());
+  call.pc?.close();
+  document.getElementById('remote-call-audio')?.remove();
+  document.getElementById('active-call-ui')?.remove();
+  const last = callHistory().find(x => x.chatId === call.chat.id && x.direction === call.direction);
+  if (last) last.status = status;
+  save();
+  render();
+}
+
 // ---------- Oberfläche ----------
 /** Baut ein Element. Texte werden nie als HTML eingefügt. */
 function h(tag, props = {}, ...children) {
@@ -430,7 +571,7 @@ function h(tag, props = {}, ...children) {
 const ICONS = {
   back: 'M15 5l-7 7 7 7', send: 'M4 12l16-8-6 16-3-6z', photo: 'M4 7h3l2-2h6l2 2h3v12H4z M12 10a3.5 3.5 0 100 7 3.5 3.5 0 000-7z',
   chat: 'M4 4h16v12H8l-4 4z', close: 'M6 6l12 12M18 6L6 18',
-  mic: 'M12 3a3 3 0 00-3 3v5a3 3 0 006 0V6a3 3 0 00-3-3z M5 11a7 7 0 0014 0M12 18v3', settings: 'M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4', person: 'M12 4a4 4 0 100 8 4 4 0 000-8z M4 20c1-4 4-6 8-6s7 2 8 6', more: 'M5 12h.01M12 12h.01M19 12h.01'
+  mic: 'M12 3a3 3 0 00-3 3v5a3 3 0 006 0V6a3 3 0 00-3-3z M5 11a7 7 0 0014 0M12 18v3', settings: 'M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4', person: 'M12 4a4 4 0 100 8 4 4 0 000-8z M4 20c1-4 4-6 8-6s7 2 8 6', more: 'M5 12h.01M12 12h.01M19 12h.01', phone: 'M22 16.92v3a2 2 0 01-2.18 2 19.8 19.8 0 01-8.63-3.07 19.5 19.5 0 01-6-6A19.8 19.8 0 012.12 4.18 2 2 0 014.11 2h3a2 2 0 012 1.72c.12.9.33 1.78.62 2.63a2 2 0 01-.45 2.11L8 9.73a16 16 0 006 6l1.27-1.28a2 2 0 012.11-.45c.85.29 1.73.5 2.63.62A2 2 0 0122 16.92z', phoneOff: 'M16 2l6 6m0-6l-6 6M2 8.5a19 19 0 002.6 4.4 19.5 19.5 0 006 6A19.8 19.8 0 0019 22a2 2 0 002-2v-3a2 2 0 00-1.72-2c-.9-.12-1.78-.33-2.63-.62a2 2 0 00-2.11.45L13.27 16a16 16 0 01-5.27-5.27l1.17-1.17', speaker: 'M11 5L6 9H2v6h4l5 4V5zm4.5 3.5a5 5 0 010 7m3-10a9 9 0 010 13'
 };
 function icon(name) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -476,7 +617,7 @@ function go(name, chat = null) {
   scheduleReceipts();
 }
 const header = (heading, back) => h('header', {}, back ? iconButton('back', tr('Zurück'), () => go(back)) : null, h('h1', {}, heading));
-const tabs = () => h('nav', {}, ...[['chats', 'chat', tr('Chats')], ['settings', 'settings', tr('Einstellungen')]].map(([name, symbol, label]) =>
+const tabs = () => h('nav', {}, ...[['chats', 'chat', tr('Chats')], ['calls', 'phone', tr('Anrufe')], ['settings', 'settings', tr('Einstellungen')]].map(([name, symbol, label]) =>
   h('button', { type: 'button', class: view.name === name ? 'active' : '', onclick: () => go(name) }, icon(symbol), h('span', {}, label))));
 
 function onboarding() {
@@ -618,6 +759,7 @@ function chatView(chat) {
   }
   const { head, messages, footer, composer } = screen;
   head.replaceChildren(iconButton('back', tr('Zurück'), () => go('chats')), avatar(chat), h('h1', { class: 'name' }, title(chat)),
+    iconButton('phone', tr('Anrufen'), () => startCall(chat), 'call-action'),
     ...(chat.saved ? [] : [h('button', { type: 'button', class: 'link', onclick: () => { chat.saved = true; save(); render(); } }, tr('Speichern'))]));
   const atBottom = !messages.isConnected || messages.scrollHeight - messages.scrollTop - messages.clientHeight < 120;
   const nodes = [];
@@ -640,6 +782,20 @@ function chatView(chat) {
   screen.count = count;
   if (atBottom || (grew && chat.messages.at(-1)?.mine)) requestAnimationFrame(() => messages.scrollTop = messages.scrollHeight);
   return screen.nodes;
+}
+
+function callsView() {
+  const entries = callHistory();
+  return [header(tr('Anrufe')), h('main', {},
+    entries.length ? ...[] : null,
+    ...entries.map(item => {
+      const chat = chatBy(item.chatId);
+      return h('div', { class: 'item call-entry' },
+        avatar({ name: item.name, id: item.chatId, avatar: item.avatar || chat?.avatar || '' }),
+        h('div', { class: 'grow' }, h('strong', {}, item.name),
+          h('small', {}, `${item.direction === 'out' ? '↗ ' : '↙ '}${item.status} · ${new Date(item.time).toLocaleString()}`)),
+        chat ? iconButton('phone', tr('Anrufen'), () => startCall(chat)) : null);
+    })) , tabs()];
 }
 
 function settings() {
@@ -684,7 +840,7 @@ function render(force = false) {
     if (nodes.some((n, i) => root.children[i] !== n)) root.replaceChildren(...nodes);
   } else {
     const scroll = key === shown ? root.querySelector('main')?.scrollTop : 0;
-    root.replaceChildren(...{ chats: chatList, contacts, settings }[view.name]());
+    root.replaceChildren(...{ chats: chatList, calls: callsView, contacts, settings }[view.name]());
     root.querySelector('main').scrollTop = scroll || 0;
   }
   if (key !== shown) { root.classList.remove('enter'); void root.offsetWidth; root.classList.add('enter'); }
