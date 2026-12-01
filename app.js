@@ -1,13 +1,14 @@
 import { b64, unb64, newProfile, parseCode, channelId, seal, open } from './crypto.js';
 import { LANGUAGES, TEXTS } from './i18n.js';
 import { MAX_VOICE_SECONDS, MAX_VOICE_BYTES, duration, startRecording, cropPicture } from './media.js';
+import { createCalls, ANSWERED, MISSED, DECLINED } from './calls.js';
 
 const SERVER = 'https://ntfy.sh';
 const SENDING = 0, SENT = 1, FAILED = 2, DELIVERED = 2, SEEN = 3;
 const MAX_PACKET = 2_000_000;
 
 let db;
-let state = { me: null, chats: [], since: 'all', lang: 'de', dark: matchMedia('(prefers-color-scheme: dark)').matches };
+let state = { me: null, chats: [], calls: [], since: 'all', lang: 'de', dark: matchMedia('(prefers-color-scheme: dark)').matches };
 let view = { name: 'chats', chat: null };
 let online = false;
 const mediaUrls = new Map();
@@ -69,7 +70,7 @@ function preview(m) {
   if (m.kind === 'image') return tr('📷 Foto');
   if (m.kind === 'video') return tr('🎬 Video');
   if (m.kind === 'audio') return tr('🎤 Sprachnachricht (%s)', duration(m.seconds || 0));
-  if (m.kind === 'call') return tr('📞 Anruf (in der Web-App noch nicht möglich)');
+  if (m.kind === 'call') return tr('📞 Verpasster Anruf');
   return m.text;
 }
 
@@ -244,12 +245,40 @@ async function syncBlocks() {
   save();
 }
 function setBlocked(chat, value) {
+  if (value) calls.drop(chat, true);
   chat.blocked = value;
   chat.blockSync = true;
   save();
   render();
   syncBlocks();
 }
+
+// ---------- Anrufe ----------
+const calls = createCalls({
+  tr, toast: message => toast(message), send: transmit, chat: chatBy, title, canWrite,
+  quiet() {
+    stopRecording(false);
+    document.querySelectorAll('audio').forEach(a => a.pause());
+  },
+  /** Neuer Eintrag oder Aktualisierung desselben Anrufs. Neueste stehen oben. */
+  log(entry) {
+    if (!chatBy(entry.chatId)) return;
+    const old = state.calls.find(c => c.id === entry.id);
+    if (old) Object.assign(old, entry, { time: old.time });
+    else state.calls.unshift(entry);
+    state.calls.length = Math.min(state.calls.length, 100);
+    save();
+    render();
+  },
+  missed(chat, id) {
+    this.log({ id, chatId: chat.id, incoming: true, time: Date.now(), result: MISSED, seconds: 0 });
+    const key = 'call:' + id;
+    if (chat.messages.some(m => m.id === key)) return;
+    append(chat, { id: key, mine: false, kind: 'call', text: '', time: Date.now(), status: SENT, receipt: SEEN });
+    save();
+    render();
+  }
+});
 
 // ---------- Häkchen ----------
 let receiptTimer;
@@ -282,7 +311,10 @@ async function handle(body, time) {
   const type = data.type || '';
   if (type === 'block') {
     if (!chat && data.on) chat = newChat(id, code, '', {});
-    if (chat) chat.blockedBy = !!data.on;
+    if (chat) {
+      chat.blockedBy = !!data.on;
+      if (data.on) calls.drop(chat, false);
+    }
     return;
   }
   if (chat?.blocked) {
@@ -295,13 +327,9 @@ async function handle(body, time) {
   } else if (type === 'delete') {
     const m = chat?.messages.find(x => x.id === 'in:' + data.target);
     if (m) markDeleted(m);
-  } else if (type === 'call') {
-    // Anrufe kann die Web-App noch nicht: dem Anrufer sofort Bescheid geben
-    const key = 'call:' + String(data.cid).slice(0, 64);
-    if (chat && (chat.saved || chat.messages.some(m => m.mine)) && !chat.messages.some(m => m.id === key)) {
-      append(chat, { id: key, mine: false, kind: 'call', text: '', time, status: SENT, receipt: SEEN });
-      if (Date.now() - time < 60_000) transmit(chat, { type: 'hangup', cid: data.cid });
-    }
+  } else if (type === 'call' || type === 'answer' || type === 'hangup') {
+    // Klingeln dürfen nur gespeicherte Kontakte und Personen, denen man geschrieben hat
+    if (chat) calls.handle(chat, data, time, chat.saved || chat.messages.some(m => m.mine));
   } else if (type === 'avatarRequest') {
     const last = chat && avatarSent.get(chat.id);
     const recently = last && last.version === (state.me.av || '') && Date.now() - last.time < 60_000;
@@ -429,7 +457,8 @@ function h(tag, props = {}, ...children) {
 }
 const ICONS = {
   back: 'M15 5l-7 7 7 7', send: 'M4 12l16-8-6 16-3-6z', photo: 'M4 7h3l2-2h6l2 2h3v12H4z M12 10a3.5 3.5 0 100 7 3.5 3.5 0 000-7z',
-  chat: 'M4 4h16v12H8l-4 4z', close: 'M6 6l12 12M18 6L6 18',
+  chat: 'M4 4h16v12H8l-4 4z', trash: 'M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13',
+  phone: 'M6.6 10.8a15 15 0 006.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.2.4 2.4.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1C10.6 21 3 13.4 3 4c0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.2.2 2.4.6 3.6.1.4 0 .7-.2 1z', close: 'M6 6l12 12M18 6L6 18',
   mic: 'M12 3a3 3 0 00-3 3v5a3 3 0 006 0V6a3 3 0 00-3-3z M5 11a7 7 0 0014 0M12 18v3', settings: 'M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4', person: 'M12 4a4 4 0 100 8 4 4 0 000-8z M4 20c1-4 4-6 8-6s7 2 8 6', more: 'M5 12h.01M12 12h.01M19 12h.01'
 };
 function icon(name) {
@@ -453,7 +482,7 @@ function dayLabel(t) {
 }
 function toast(message) {
   const node = h('div', { class: 'toast', role: 'status' }, message);
-  (document.querySelector('dialog[open]') || document.body).append(node);
+  ([...document.querySelectorAll('dialog[open]')].pop() || document.body).append(node);
   setTimeout(() => node.remove(), 3500);
 }
 /** Menü von unten; actions: [Beschriftung, Funktion, hervorgehoben] */
@@ -476,7 +505,7 @@ function go(name, chat = null) {
   scheduleReceipts();
 }
 const header = (heading, back) => h('header', {}, back ? iconButton('back', tr('Zurück'), () => go(back)) : null, h('h1', {}, heading));
-const tabs = () => h('nav', {}, ...[['chats', 'chat', tr('Chats')], ['settings', 'settings', tr('Einstellungen')]].map(([name, symbol, label]) =>
+const tabs = () => h('nav', {}, ...[['chats', 'chat', tr('Chats')], ['calls', 'phone', tr('Anrufe')], ['settings', 'settings', tr('Einstellungen')]].map(([name, symbol, label]) =>
   h('button', { type: 'button', class: view.name === name ? 'active' : '', onclick: () => go(name) }, icon(symbol), h('span', {}, label))));
 
 function onboarding() {
@@ -618,7 +647,8 @@ function chatView(chat) {
   }
   const { head, messages, footer, composer } = screen;
   head.replaceChildren(iconButton('back', tr('Zurück'), () => go('chats')), avatar(chat), h('h1', { class: 'name' }, title(chat)),
-    ...(chat.saved ? [] : [h('button', { type: 'button', class: 'link', onclick: () => { chat.saved = true; save(); render(); } }, tr('Speichern'))]));
+    ...(chat.saved ? [] : [h('button', { type: 'button', class: 'link', onclick: () => { chat.saved = true; save(); render(); } }, tr('Speichern'))]),
+    ...(canWrite(chat) ? [iconButton('phone', tr('Anrufen'), () => calls.start(chat), 'accent')] : []));
   const atBottom = !messages.isConnected || messages.scrollHeight - messages.scrollTop - messages.clientHeight < 120;
   const nodes = [];
   let day = '';
@@ -640,6 +670,32 @@ function chatView(chat) {
   screen.count = count;
   if (atBottom || (grew && chat.messages.at(-1)?.mine)) requestAnimationFrame(() => messages.scrollTop = messages.scrollHeight);
   return screen.nodes;
+}
+
+function describeCall(entry) {
+  const result = entry.result === ANSWERED ? `${entry.incoming ? tr('Eingehend') : tr('Ausgehend')} (${duration(entry.seconds)})`
+    : entry.result === MISSED ? tr('Verpasst') : entry.result === DECLINED ? tr('Abgelehnt') : tr('Nicht verbunden');
+  return (entry.incoming ? '↙ ' : '↗ ') + result;
+}
+/** Anrufliste: neueste oben, Antippen ruft zurück. */
+function callList() {
+  // Einträge gelöschter Kontakte werden ausgeblendet
+  const entries = state.calls.filter(e => chatBy(e.chatId));
+  const head = header(tr('Anrufe'));
+  if (entries.length) head.append(iconButton('trash', tr('Anrufliste löschen'), () =>
+    sheet(tr('Anrufliste löschen?'), [[tr('Löschen'), () => { state.calls = []; save(); render(); }, true]],
+      h('p', {}, tr('Alle Einträge der Anrufliste werden entfernt.')))));
+  return [head, h('main', {},
+    entries.length ? null : h('p', { class: 'empty' }, tr('Noch keine Anrufe.')),
+    entries.map(entry => {
+      const chat = chatBy(entry.chatId);
+      return h('div', { class: 'item' },
+        h('button', { type: 'button', class: 'item-main', disabled: !canWrite(chat), onclick: () => calls.start(chat) }, avatar(chat),
+          h('span', { class: 'grow' }, h('strong', { class: entry.result === MISSED ? 'missed' : '' }, title(chat)),
+            h('small', {}, describeCall(entry)),
+            h('time', {}, new Date(entry.time).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })))),
+        canWrite(chat) ? iconButton('phone', tr('Anrufen'), () => calls.start(chat), 'accent') : null);
+    })), tabs()];
 }
 
 function settings() {
@@ -684,7 +740,7 @@ function render(force = false) {
     if (nodes.some((n, i) => root.children[i] !== n)) root.replaceChildren(...nodes);
   } else {
     const scroll = key === shown ? root.querySelector('main')?.scrollTop : 0;
-    root.replaceChildren(...{ chats: chatList, contacts, settings }[view.name]());
+    root.replaceChildren(...{ chats: chatList, calls: callList, contacts, settings }[view.name]());
     root.querySelector('main').scrollTop = scroll || 0;
   }
   if (key !== shown) { root.classList.remove('enter'); void root.offsetWidth; root.classList.add('enter'); }

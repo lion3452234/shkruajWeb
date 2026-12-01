@@ -18,6 +18,86 @@ export const TEXTS = {
   "Откажи",
   "Отказ"
  ],
+ "Abgelehnt": [
+  "Declined",
+  "Rechazada",
+  "E refuzuar",
+  "Rifiutata",
+  "Одбиен",
+  "Отхвърлено"
+ ],
+ "Ablehnen": [
+  "Decline",
+  "Rechazar",
+  "Refuzo",
+  "Rifiuta",
+  "Одбиј",
+  "Отхвърляне"
+ ],
+ "Alle Einträge der Anrufliste werden entfernt.": [
+  "All entries in the call list will be removed.",
+  "Se eliminarán todas las entradas de la lista.",
+  "Të gjitha hyrjet e listës do të hiqen.",
+  "Tutte le voci dell'elenco verranno rimosse.",
+  "Сите записи од листата ќе се отстранат.",
+  "Всички записи в списъка ще бъдат премахнати."
+ ],
+ "Annehmen": [
+  "Accept",
+  "Aceptar",
+  "Prano",
+  "Accetta",
+  "Прифати",
+  "Приемане"
+ ],
+ "Anruf fehlgeschlagen": [
+  "Call failed",
+  "La llamada falló",
+  "Thirrja dështoi",
+  "Chiamata non riuscita",
+  "Повикот не успеа",
+  "Неуспешно повикване"
+ ],
+ "Anrufe": [
+  "Calls",
+  "Llamadas",
+  "Thirrjet",
+  "Chiamate",
+  "Повици",
+  "Повиквания"
+ ],
+ "Anrufen": [
+  "Call",
+  "Llamar",
+  "Telefono",
+  "Chiama",
+  "Повикај",
+  "Обаждане"
+ ],
+ "Anrufliste löschen": [
+  "Clear call list",
+  "Borrar lista de llamadas",
+  "Pastro listën e thirrjeve",
+  "Cancella elenco chiamate",
+  "Избриши ја листата со повици",
+  "Изчистване на списъка с повиквания"
+ ],
+ "Anrufliste löschen?": [
+  "Clear call list?",
+  "¿Borrar la lista de llamadas?",
+  "Të pastrohet lista e thirrjeve?",
+  "Cancellare l'elenco chiamate?",
+  "Да се избрише листата со повици?",
+  "Изчистване на списъка с повиквания?"
+ ],
+ "Auflegen": [
+  "Hang up",
+  "Colgar",
+  "Mbyll",
+  "Riaggancia",
+  "Прекини",
+  "Затваряне"
+ ],
  "Aufnahme nicht möglich": [
   "Recording not possible",
   "No se puede grabar",
@@ -33,6 +113,14 @@ export const TEXTS = {
   "Annulla registrazione",
   "Откажи снимање",
   "Отмяна на записа"
+ ],
+ "Ausgehend": [
+  "Outgoing",
+  "Saliente",
+  "Dalëse",
+  "In uscita",
+  "Појдовен",
+  "Изходящо"
  ],
  "Bild konnte nicht geladen werden": [
   "Could not load the picture",
@@ -121,6 +209,22 @@ export const TEXTS = {
   "Modalità scura",
   "Темен режим",
   "Тъмен режим"
+ ],
+ "Eingehend": [
+  "Incoming",
+  "Entrante",
+  "Hyrëse",
+  "In arrivo",
+  "Дојдовен",
+  "Входящо"
+ ],
+ "Eingehender Anruf": [
+  "Incoming call",
+  "Llamada entrante",
+  "Thirrje hyrëse",
+  "Chiamata in arrivo",
+  "Дојдовен повик",
+  "Входящо повикване"
  ],
  "Einstellungen": [
   "Settings",
@@ -242,6 +346,14 @@ export const TEXTS = {
   "ID е копиран",
   "ID е копиран"
  ],
+ "Keine Antwort": [
+  "No answer",
+  "Sin respuesta",
+  "Nuk ka përgjigje",
+  "Nessuna risposta",
+  "Нема одговор",
+  "Няма отговор"
+ ],
  "Kontakt %s": [
   "Contact %s",
   "Contacto %s",
@@ -290,6 +402,22 @@ export const TEXTS = {
   "Контакти",
   "Контакти"
  ],
+ "Lautsprecher": [
+  "Speaker",
+  "Altavoz",
+  "Altoparlanti",
+  "Vivavoce",
+  "Звучник",
+  "Високоговорител"
+ ],
+ "Löschen": [
+  "Delete",
+  "Eliminar",
+  "Fshij",
+  "Elimina",
+  "Избриши",
+  "Изтриване"
+ ],
  "Löschen fehlgeschlagen, bitte erneut versuchen": [
   "Deleting failed, please try again",
   "No se pudo eliminar, inténtalo de nuevo",
@@ -337,6 +465,22 @@ export const TEXTS = {
   "I nuovi messaggi arrivano finché l'app è aperta.",
   "Новите пораки пристигнуваат додека апликацијата е отворена.",
   "Новите съобщения пристигат, докато приложението е отворено."
+ ],
+ "Nicht verbunden": [
+  "Not connected",
+  "No conectada",
+  "Pa lidhje",
+  "Non connessa",
+  "Неповрзан",
+  "Несвързано"
+ ],
+ "Noch keine Anrufe.": [
+  "No calls yet.",
+  "Aún no hay llamadas.",
+  "Ende nuk ka thirrje.",
+  "Ancora nessuna chiamata.",
+  "Сè уште нема повици.",
+  "Все още няма повиквания."
  ],
  "Noch keine Chats. Öffne das Kontaktbuch.": [
   "No chats yet. Open your contacts.",
@@ -434,6 +578,14 @@ export const TEXTS = {
   "Сподели",
   "Споделяне"
  ],
+ "Umschalten ist auf diesem Gerät nicht möglich": [
+  "Switching is not possible on this device",
+  "No se puede cambiar en este dispositivo",
+  "Ndërrimi nuk është i mundur në këtë pajisje",
+  "Cambio non possibile su questo dispositivo",
+  "Префрлањето не е можно на овој уред",
+  "Превключването не е възможно на това устройство"
+ ],
  "Ungültige ID oder deine eigene.": [
   "Invalid ID or your own.",
   "ID no válida o es la tuya.",
@@ -442,6 +594,30 @@ export const TEXTS = {
   "Неважечки ID или твојот.",
   "Невалиден ID или вашият."
  ],
+ "Verbinde…": [
+  "Connecting…",
+  "Conectando…",
+  "Duke u lidhur…",
+  "Connessione…",
+  "Се поврзува…",
+  "Свързване…"
+ ],
+ "Verbindung fehlgeschlagen": [
+  "Connection failed",
+  "No se pudo conectar",
+  "Lidhja dështoi",
+  "Connessione non riuscita",
+  "Поврзувањето не успеа",
+  "Неуспешна връзка"
+ ],
+ "Verpasst": [
+  "Missed",
+  "Perdida",
+  "E humbur",
+  "Persa",
+  "Пропуштен",
+  "Пропуснато"
+ ],
  "Willkommen bei shkruajApp": [
   "Welcome to shkruajApp",
   "Bienvenido a shkruajApp",
@@ -449,6 +625,14 @@ export const TEXTS = {
   "Benvenuto in shkruajApp",
   "Добре дојде во shkruajApp",
   "Добре дошли в shkruajApp"
+ ],
+ "Wird angerufen…": [
+  "Calling…",
+  "Llamando…",
+  "Duke thirrur…",
+  "Chiamata in corso…",
+  "Се повикува…",
+  "Набиране…"
  ],
  "Zuerst unten auf „Teilen“ und „Zum Home-Bildschirm“ tippen. Dann die App vom Home-Bildschirm öffnen und dort das Konto erstellen.": [
   "First tap “Share” and “Add to Home Screen”. Then open the app from the Home Screen and create your account there.",
@@ -506,13 +690,13 @@ export const TEXTS = {
   "🎬 Видео",
   "🎬 Видео"
  ],
- "📞 Anruf (in der Web-App noch nicht möglich)": [
-  "📞 Call (not yet possible in the web app)",
-  "📞 Llamada (aún no disponible en la app web)",
-  "📞 Thirrje (ende e pamundur në aplikacionin web)",
-  "📞 Chiamata (non ancora possibile nella web app)",
-  "📞 Повик (сè уште не е можен во веб-апликацијата)",
-  "📞 Обаждане (все още не е възможно в уеб приложението)"
+ "📞 Verpasster Anruf": [
+  "📞 Missed call",
+  "📞 Llamada perdida",
+  "📞 Thirrje e humbur",
+  "📞 Chiamata persa",
+  "📞 Пропуштен повик",
+  "📞 Пропуснато повикване"
  ],
  "📷 Foto": [
   "📷 Photo",
