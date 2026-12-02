@@ -108,10 +108,12 @@ dialog .toast { position:fixed; }
 .call-panel { position:absolute; left:0; right:0; bottom:0; display:flex; flex-direction:column; align-items:center; gap:6px; padding:32px 32px calc(env(safe-area-inset-bottom) + 32px); text-align:center; }
 .call-panel h2 { font-size:28px; overflow-wrap:anywhere; }
 .call-state { opacity:.8; font-variant-numeric:tabular-nums; }
-.call-buttons { display:flex; gap:64px; margin-top:28px; }
+.call-buttons { display:flex; gap:32px; margin-top:28px; }
 .call-button { width:76px; height:76px; border-radius:50%; display:grid; place-items:center; background:#fff5; color:#fff; }
 .call-button svg { width:34px; height:34px; }
 .call-button.on { background:#fff; color:#000; }
 .call-button.red { background:#d93025; }
 .call-button.green { background:#2e9e4f; }
 .call-button.hang svg { transform:rotate(135deg); }
+.call-remote { background:#000; }
+.call-local { position:absolute; top:calc(env(safe-area-inset-top) + 16px); right:16px; width:112px; height:160px; object-fit:cover; border-radius:16px; background:#000; transform:scaleX(-1); box-shadow:0 2px 12px #0008; }

@@ -58,7 +58,7 @@ export function createCalls(app) {
   }
 
   function create(chat, id, phase, incoming) {
-    return { chat, id, phase, incoming, since: 0, speaker: false, sent: incoming, tones: [] };
+    return { chat, id, phase, incoming, since: 0, speaker: false, sent: incoming, tones: [], video: false, remoteVideo: false, peerVideo: false };
   }
 
   function end(notify) {
@@ -76,6 +76,8 @@ export function createCalls(app) {
     app.log({ id: current.id, chatId: current.chat.id, incoming: current.incoming, time: Date.now(), result, seconds });
     current.peer?.close();
     current.stream?.getTracks().forEach(t => t.stop());
+    current.camera?.stop();
+    current.channel?.close();
     speakerAudio.srcObject = null;
     current.lock?.release().catch(() => {});
     try { if (navigator.audioSession) navigator.audioSession.type = 'auto'; } catch { /* nicht unterstützt */ }
@@ -109,13 +111,28 @@ export function createCalls(app) {
     } catch { /* nicht unterstützt */ }
   }
 
-  function openLine(current) {
+  function openLine(current, offering) {
     const peer = current.peer = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
     current.stream.getTracks().forEach(t => peer.addTrack(t, current.stream));
+    // Über diesen Kanal sagen sich beide, ob ihre Kamera an ist
+    current.channel = peer.createDataChannel('video', { negotiated: true, id: 0 });
+    current.channel.onopen = () => { if (call === current) draw(); };
+    current.channel.onmessage = e => {
+      if (call !== current || typeof e.data !== 'string' || e.data.length > 200) return;
+      try { current.remoteVideo = JSON.parse(e.data).video === true; } catch { return; }
+      draw();
+    };
+    // Die Bildleitung ist von Anfang an dabei, so braucht der Wechsel zum Video keinen neuen Anruf
+    if (offering) current.videoLine = peer.addTransceiver('video', { direction: 'sendrecv' });
     peer.ontrack = e => {
       if (call !== current) return;
-      speakerAudio.srcObject = e.streams[0] || new MediaStream([e.track]);
-      speakerAudio.play().catch(() => {});
+      if (e.track.kind === 'video') {
+        current.remoteStream = new MediaStream([e.track]);
+        draw();
+      } else {
+        speakerAudio.srcObject = new MediaStream([e.track]);
+        speakerAudio.play().catch(() => {});
+      }
     };
     peer.oniceconnectionstatechange = () => {
       if (call !== current) return;
@@ -165,11 +182,11 @@ export function createCalls(app) {
     ring(false);
     limit(current, 50_000, 'Keine Antwort');
     try {
-      openLine(current);
+      openLine(current, true);
       const sdp = await negotiate(current, true);
       if (call !== current) return;
       current.sent = true;
-      if (!await app.send(chat, { type: 'call', cid: current.id, sdp }) && call === current) fail();
+      if (!await app.send(chat, { type: 'call', cid: current.id, sdp, video: 1 }) && call === current) fail();
     } catch { if (call === current) fail(); }
   }
 
@@ -192,11 +209,13 @@ export function createCalls(app) {
     draw();
     limit(current, 30_000, 'Verbindung fehlgeschlagen');
     try {
-      openLine(current);
+      openLine(current, false);
       await current.peer.setRemoteDescription({ type: 'offer', sdp: current.offer });
+      current.videoLine = current.peer.getTransceivers().find(t => t.receiver.track?.kind === 'video');
+      if (current.videoLine) current.videoLine.direction = 'sendrecv';
       const sdp = await negotiate(current, false);
       if (call !== current) return;
-      if (!await app.send(current.chat, { type: 'answer', cid: current.id, sdp }) && call === current) fail();
+      if (!await app.send(current.chat, { type: 'answer', cid: current.id, sdp, video: 1 }) && call === current) fail();
     } catch { if (call === current) fail(); }
   }
 
@@ -218,6 +237,7 @@ export function createCalls(app) {
       }
       call = create(chat, id, 'incoming', true);
       call.offer = sdp;
+      call.peerVideo = data.video === 1;
       show();
       ring(true);
       limit(call, 45_000);
@@ -225,6 +245,7 @@ export function createCalls(app) {
       if (!same || current.phase !== 'outgoing' || !current.peer || typeof data.sdp !== 'string') return;
       stopRing();
       current.phase = 'connecting';
+      current.peerVideo = data.video === 1;
       draw();
       limit(current, 30_000, 'Verbindung fehlgeschlagen');
       current.peer.setRemoteDescription({ type: 'answer', sdp: data.sdp }).catch(() => { if (call === current) fail(); });
@@ -270,10 +291,72 @@ export function createCalls(app) {
     draw();
   }
 
+  // ---------- Video ----------
+  const canVideo = c => c.phase === 'active' && c.peerVideo && !!c.videoLine && c.channel?.readyState === 'open';
+  const tellVideo = c => { if (c.channel?.readyState === 'open') c.channel.send(JSON.stringify({ video: c.video })); };
+
+  function videoOff(current) {
+    if (!current.video) return;
+    current.video = false;
+    current.videoLine.sender.replaceTrack(null).catch(() => {});
+    current.camera.stop();
+    current.camera = null;
+    tellVideo(current);
+    draw();
+  }
+
+  /** Kamera an oder aus. Angefragt wird bis zu 4K; die Verbindung passt die Qualität selbst an. */
+  async function toggleVideo() {
+    const current = call;
+    if (!current || !canVideo(current) || current.switching) return;
+    if (current.video) return videoOff(current);
+    current.switching = true;
+    let camera;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'user', width: { ideal: 3840 }, height: { ideal: 2160 }, frameRate: { ideal: 30 } }
+      });
+      camera = stream.getVideoTracks()[0];
+      if (call !== current || document.visibilityState === 'hidden') return camera.stop();
+      const sender = current.videoLine.sender;
+      await sender.replaceTrack(camera);
+      try {
+        const settings = sender.getParameters();
+        settings.encodings?.forEach(e => e.maxBitrate = 20_000_000);
+        await sender.setParameters(settings);
+      } catch { /* Standardwerte bleiben */ }
+      if (call !== current) return camera.stop();
+      current.camera = camera;
+      current.video = true;
+      tellVideo(current);
+      draw();
+    } catch (error) {
+      camera?.stop();
+      if (call === current) app.toast(app.tr(error.name === 'NotAllowedError' ? 'Bitte Kamera in den App-Einstellungen erlauben' : 'Kamera konnte nicht gestartet werden'));
+    } finally { current.switching = false; }
+  }
+
+  // Im Hintergrund wird die Kamera ausgeschaltet
+  document.addEventListener('visibilitychange', () => {
+    if (call && document.visibilityState === 'hidden') videoOff(call);
+  });
+
+  /** Zeigt oder versteckt ein Videobild. */
+  function picture(selector, stream) {
+    const node = view.querySelector(selector);
+    node.hidden = !stream;
+    if (!stream) node.srcObject = null;
+    else if (node.srcObject?.getVideoTracks()[0] !== stream.getVideoTracks()[0]) {
+      node.srcObject = stream;
+      node.play().catch(() => {});
+    }
+  }
+
   // ---------- Anrufansicht: Profilbild als Hintergrund, unten Name und Tasten ----------
   const ICONS = {
     phone: 'M6.6 10.8a15 15 0 006.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.2.4 2.4.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1C10.6 21 3 13.4 3 4c0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.2.2 2.4.6 3.6.1.4 0 .7-.2 1z',
-    speaker: 'M4 9v6h4l5 4V5L8 9z M16 9a4 4 0 010 6 M18.500 6.500a8 8 0 010 11'
+    speaker: 'M4 9v6h4l5 4V5L8 9z M16 9a4 4 0 010 6 M18.500 6.500a8 8 0 010 11',
+    video: 'M3 7h12v10H3z M15 10.500l6-3.500v10l-6-3.500'
   };
   function button(icon, label, cls, onclick) {
     const node = document.createElement('button');
@@ -301,15 +384,22 @@ export function createCalls(app) {
     // Die Zurück-Taste darf die Anrufansicht nicht schließen, solange der Anruf läuft
     view.addEventListener('close', () => { if (call && view?.isConnected && !view.open) view.showModal(); });
     const name = app.title(call.chat);
-    let picture;
+    let background;
     if (call.chat.avatar) {
-      picture = part('img', 'call-picture');
-      picture.src = call.chat.avatar;
-      picture.alt = '';
-    } else picture = part('div', 'call-letter', name.slice(0, 1).toUpperCase());
+      background = part('img', 'call-picture');
+      background.src = call.chat.avatar;
+      background.alt = '';
+    } else background = part('div', 'call-letter', name.slice(0, 1).toUpperCase());
+    // Ton läuft getrennt, deshalb sind die Videos stumm
+    const [remote, local] = ['call-picture call-remote', 'call-local'].map(cls => {
+      const node = part('video', cls);
+      node.muted = node.autoplay = node.playsInline = true;
+      node.hidden = true;
+      return node;
+    });
     const panel = part('div', 'call-panel');
     panel.append(part('h2', '', name), part('p', 'call-state'), part('div', 'call-buttons'));
-    view.append(picture, part('div', 'call-shade'), panel);
+    view.append(background, remote, part('div', 'call-shade'), local, panel);
     document.body.append(view);
     view.showModal();
     draw();
@@ -319,13 +409,17 @@ export function createCalls(app) {
     const { phase, speaker } = call;
     view.querySelector('.call-state').textContent = phase === 'active' ? duration((Date.now() - call.since) / 1000)
       : app.tr({ outgoing: 'Wird angerufen…', incoming: 'Eingehender Anruf', connecting: 'Verbinde…' }[phase]);
+    picture('.call-remote', call.remoteVideo && call.remoteStream);
+    picture('.call-local', call.video && new MediaStream([call.camera]));
     const row = view.querySelector('.call-buttons');
-    const key = [phase === 'incoming', speaker, call.canSwitch].join();
+    const video = canVideo(call);
+    const key = [phase === 'incoming', speaker, call.canSwitch, video, call.video].join();
     if (row.dataset.key === key) return;
     row.dataset.key = key;
     row.replaceChildren(...phase === 'incoming'
       ? [button('phone', app.tr('Ablehnen'), 'red hang', () => end(true)), button('phone', app.tr('Annehmen'), 'green', accept)]
       : [call.canSwitch ? button('speaker', app.tr('Lautsprecher'), speaker ? 'on' : '', toggleSpeaker) : '',
+        video ? button('video', app.tr(call.video ? 'Video ausschalten' : 'Video einschalten'), call.video ? 'on' : '', toggleVideo) : '',
         button('phone', app.tr('Auflegen'), 'red hang', () => end(true))]);
   }
 

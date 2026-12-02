@@ -130,6 +130,14 @@ export const TEXTS = {
   "Сликата не можеше да се вчита",
   "Изображението не можа да се зареди"
  ],
+ "Bitte Kamera in den App-Einstellungen erlauben": [
+  "Please allow the camera in the app settings",
+  "Permite la cámara en los ajustes de la app",
+  "Lejo kamerën te cilësimet e aplikacionit",
+  "Consenti la fotocamera nelle impostazioni dell'app",
+  "Дозволете ја камерата во поставките на апликацијата",
+  "Разрешете камерата в настройките на приложението"
+ ],
  "Bitte Mikrofon in den App-Einstellungen erlauben": [
   "Please allow the microphone in the app settings",
   "Permite el micrófono en los ajustes de la app",
@@ -345,6 +353,14 @@ export const TEXTS = {
   "ID copiato",
   "ID е копиран",
   "ID е копиран"
+ ],
+ "Kamera konnte nicht gestartet werden": [
+  "The camera could not be started",
+  "No se pudo iniciar la cámara",
+  "Kamera nuk mundi të ndizej",
+  "Impossibile avviare la fotocamera",
+  "Камерата не можеше да се вклучи",
+  "Камерата не можа да се стартира"
  ],
  "Keine Antwort": [
   "No answer",
@@ -617,6 +633,22 @@ export const TEXTS = {
   "Persa",
   "Пропуштен",
   "Пропуснато"
+ ],
+ "Video ausschalten": [
+  "Turn video off",
+  "Desactivar vídeo",
+  "Fik videon",
+  "Disattiva video",
+  "Исклучи видео",
+  "Изключи видеото"
+ ],
+ "Video einschalten": [
+  "Turn video on",
+  "Activar vídeo",
+  "Ndiz videon",
+  "Attiva video",
+  "Вклучи видео",
+  "Включи видеото"
  ],
  "Willkommen bei shkruajApp": [
   "Welcome to shkruajApp",
