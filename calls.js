@@ -58,7 +58,7 @@ export function createCalls(app) {
   }
 
   function create(chat, id, phase, incoming) {
-    return { chat, id, phase, incoming, since: 0, speaker: false, sent: incoming, tones: [], video: false, remoteVideo: false, peerVideo: false };
+    return { chat, id, phase, incoming, since: 0, speaker: false, sent: incoming, tones: [], muted: false, video: false, remoteVideo: false, peerVideo: false };
   }
 
   function end(notify) {
@@ -282,6 +282,15 @@ export function createCalls(app) {
     draw();
   }
 
+  /** Mikrofon stumm: das Gegenüber hört nichts, das Gespräch läuft weiter. */
+  function toggleMute() {
+    const current = call;
+    if (!current?.stream) return;
+    current.muted = !current.muted;
+    current.stream.getAudioTracks().forEach(t => t.enabled = !current.muted);
+    draw();
+  }
+
   async function toggleSpeaker() {
     const current = call;
     if (!current) return;
@@ -356,8 +365,18 @@ export function createCalls(app) {
   const ICONS = {
     phone: 'M6.6 10.8a15 15 0 006.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.2.4 2.4.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1C10.6 21 3 13.4 3 4c0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.2.2 2.4.6 3.6.1.4 0 .7-.2 1z',
     speaker: 'M4 9v6h4l5 4V5L8 9z M16 9a4 4 0 010 6 M18.500 6.500a8 8 0 010 11',
+    mic: 'M12 3a3 3 0 00-3 3v5a3 3 0 006 0V6a3 3 0 00-3-3z M5 11a7 7 0 0014 0M12 18v3',
+    micoff: 'M12 3a3 3 0 00-3 3v5a3 3 0 006 0V6a3 3 0 00-3-3z M5 11a7 7 0 0014 0M12 18v3 M4 4l16 16',
     video: 'M3 7h12v10H3z M15 10.500l6-3.500v10l-6-3.500'
   };
+  /** Knöpfe übereinander: Lautsprecher oben, Stumm darunter. */
+  function stack(...nodes) {
+    const column = document.createElement('div');
+    column.className = 'call-stack';
+    column.append(...nodes);
+    return column;
+  }
+
   function button(icon, label, cls, onclick) {
     const node = document.createElement('button');
     node.type = 'button';
@@ -413,12 +432,13 @@ export function createCalls(app) {
     picture('.call-local', call.video && new MediaStream([call.camera]));
     const row = view.querySelector('.call-buttons');
     const video = canVideo(call);
-    const key = [phase === 'incoming', speaker, call.canSwitch, video, call.video].join();
+    const key = [phase === 'incoming', speaker, call.canSwitch, video, call.video, call.muted].join();
     if (row.dataset.key === key) return;
     row.dataset.key = key;
     row.replaceChildren(...phase === 'incoming'
       ? [button('phone', app.tr('Ablehnen'), 'red hang', () => end(true)), button('phone', app.tr('Annehmen'), 'green', accept)]
-      : [call.canSwitch ? button('speaker', app.tr('Lautsprecher'), speaker ? 'on' : '', toggleSpeaker) : '',
+      : [stack(call.canSwitch ? button('speaker', app.tr('Lautsprecher'), speaker ? 'on' : '', toggleSpeaker) : '',
+          button(call.muted ? 'micoff' : 'mic', app.tr(call.muted ? 'Stumm aufheben' : 'Stummschalten'), call.muted ? 'on' : '', toggleMute)),
         video ? button('video', app.tr(call.video ? 'Video ausschalten' : 'Video einschalten'), call.video ? 'on' : '', toggleVideo) : '',
         button('phone', app.tr('Auflegen'), 'red hang', () => end(true))]);
   }

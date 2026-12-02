@@ -586,6 +586,22 @@ export const TEXTS = {
   "Испрати гласовна порака",
   "Изпращане на гласово съобщение"
  ],
+ "Stumm aufheben": [
+  "Unmute",
+  "Activar sonido",
+  "Hiq heshtjen",
+  "Riattiva audio",
+  "Вклучи звук",
+  "Включване на звука"
+ ],
+ "Stummschalten": [
+  "Mute",
+  "Silenciar",
+  "Heshtje",
+  "Silenzia",
+  "Исклучи звук",
+  "Заглушаване"
+ ],
  "Teilen": [
   "Share",
   "Compartir",
