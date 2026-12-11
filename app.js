@@ -724,7 +724,8 @@ function settings() {
     h('section', { class: 'card' },
       select(tr('Farbe'), state.dark ? 'dark' : 'light', [['light', tr('Hellmodus')], ['dark', tr('Dunkelmodus')]], v => state.dark = v === 'dark'),
       select(tr('Sprache'), state.lang, LANGUAGES, v => state.lang = v)),
-    h('p', { class: 'hint' }, tr('Neue Nachrichten kommen an, solange die App geöffnet ist.'))), tabs()];
+    h('p', { class: 'hint' }, tr('Neue Nachrichten kommen an, solange die App geöffnet ist.')),
+    h('p', { class: 'hint' }, h('a', { href: 'privacy.html', target: '_blank', rel: 'noopener' }, 'Datenschutz · Privacy · Terms'))), tabs()];
 }
 
 let shown = '';
